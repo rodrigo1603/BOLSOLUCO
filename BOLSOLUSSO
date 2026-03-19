@@ -1,0 +1,205 @@
+import pygame
+import numpy as np
+import random
+from pygame import mixer
+
+# Inicialização do Pygame
+pygame.init()
+mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+
+# Configurações da janela
+WIDTH, HEIGHT = 800, 600
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Detector de 13/L - Soluço Humano")
+font = pygame.font.Font(None, 74)
+font_small = pygame.font.Font(None, 36)
+
+# Cores
+WHITE = (255, 255, 255)
+RED = (220, 80, 80)
+DARK_RED = (150, 40, 40)
+BLACK = (30, 30, 30)
+GRAY = (100, 100, 100)
+
+def generate_sob_sound():
+    """
+    Gera um som de soluço humano procedural usando ondas senoidais moduladas
+    """
+    sample_rate = 44100
+    duration = 0.8  # segundos
+    
+    # Criar array de tempo
+    t = np.linspace(0, duration, int(sample_rate * duration), False)
+    
+    # Frequência base do soluço (começa alta e cai - característico de choro)
+    # Frequência inicial (agudo) caindo para frequência final (grave)
+    freq_start = 400  # Hz
+    freq_end = 150    # Hz
+    
+    # Criar envelope de frequência (queda exponencial)
+    freq_envelope = freq_start * np.exp(-3 * t / duration) + freq_end * (1 - np.exp(-3 * t / duration))
+    
+    # Freqüência de tremulação (vibrato característico do choro)
+    vibrato = 8  # Hz
+    vibrato_depth = 15
+    
+    # Modulação de frequência para o vibrato de choro
+    freq_mod = freq_envelope + vibrato_depth * np.sin(2 * np.pi * vibrato * t)
+    
+    # Gerar onda principal (sawtooth suavizado para timbre vocal)
+    phase = np.cumsum(2 * np.pi * freq_mod / sample_rate)
+    wave = np.sin(phase)
+    
+    # Adicionar harmônicos para enriquecer o timbre vocal
+    wave += 0.3 * np.sin(2 * phase)  # Segundo harmônico
+    wave += 0.15 * np.sin(3 * phase)  # Terceiro harmônico
+    
+    # Criar envelope de amplitude (ataque rápido, sustain, decay lento)
+    # Forma: subida rápida, plateau, queda com "engasgo"
+    envelope = np.ones_like(t)
+    attack = int(0.05 * sample_rate)  # 50ms ataque
+    release_start = int(0.3 * sample_rate)  # Começo do release
+    
+    # Ataque
+    envelope[:attack] = np.linspace(0, 1, attack)
+    
+    # Release com curva não-linear (simula engasgo)
+    release_samples = len(t) - release_start
+    release_curve = np.exp(-2 * np.linspace(0, 1, release_samples))
+    # Adicionar "engasgos" no final
+    sob_pattern = 1 + 0.3 * np.sin(2 * np.pi * 12 * np.linspace(0, 1, release_samples))
+    envelope[release_start:] = release_curve * sob_pattern
+    
+    # Aplicar envelope
+    wave = wave * envelope
+    
+    # Adicionar ruído sutil (respiração)
+    breath_noise = 0.05 * np.random.normal(0, 1, len(t))
+    breath_noise = breath_noise * envelope
+    wave = wave + breath_noise
+    
+    # Normalizar
+    wave = wave / np.max(np.abs(wave))
+    
+    # Converter para 16-bit
+    audio = (wave * 32767).astype(np.int16)
+    
+    # Criar som estéreo
+    stereo = np.column_stack((audio, audio))
+    
+    return pygame.sndarray.make_sound(stereo)
+
+# Gerar som de soluço
+sob_sound = generate_sob_sound()
+
+# Variáveis de estado
+input_text = ""
+last_trigger_time = 0
+cooldown = 500  # ms entre soluços
+shake_offset = 0
+shake_intensity = 0
+
+def draw_screen():
+    screen.fill(BLACK)
+    
+    # Efeito de tremor visual quando soluça
+    offset_x = random.randint(-shake_intensity, shake_intensity) if shake_intensity > 0 else 0
+    offset_y = random.randint(-shake_intensity, shake_intensity) if shake_intensity > 0 else 0
+    
+    # Título
+    title = font.render("DIGITE ALGO...", True, WHITE)
+    title_rect = title.get_rect(center=(WIDTH//2 + offset_x, 100 + offset_y))
+    screen.blit(title, title_rect)
+    
+    # Instruções
+    hint = font_small.render("Detecta: número 13 ou letra L/l", True, GRAY)
+    hint_rect = hint.get_rect(center=(WIDTH//2, 160))
+    screen.blit(hint, hint_rect)
+    
+    # Caixa de input
+    input_box = pygame.Rect(WIDTH//2 - 300, HEIGHT//2 - 40, 600, 80)
+    pygame.draw.rect(screen, DARK_RED if "13" in input_text or "l" in input_text.lower() else GRAY, input_box, 3)
+    pygame.draw.rect(screen, (40, 40, 40), input_box.inflate(-6, -6))
+    
+    # Texto digitado
+    text_surface = font.render(input_text[-20:] if len(input_text) > 20 else input_text, True, WHITE)
+    text_rect = text_surface.get_rect(midleft=(input_box.x + 20, input_box.centery))
+    screen.blit(text_surface, text_rect)
+    
+    # Indicador de cursor
+    if pygame.time.get_ticks() % 1000 < 500:
+        cursor_x = text_rect.right + 5
+        pygame.draw.line(screen, WHITE, (cursor_x, text_rect.top), (cursor_x, text_rect.bottom), 2)
+    
+    # Mensagem de detecção
+    if "13" in input_text or "l" in input_text.lower():
+        warning = font.render("SOLUÇO DETECTADO!", True, RED)
+        warning_rect = warning.get_rect(center=(WIDTH//2 + offset_x, HEIGHT//2 + 100 + offset_y))
+        screen.blit(warning, warning_rect)
+        
+        # Ícone de rosto triste
+        face_center = (WIDTH//2 + offset_x, HEIGHT//2 + 180 + offset_y)
+        pygame.draw.circle(screen, RED, face_center, 40, 3)
+        # Olhos
+        pygame.draw.circle(screen, RED, (face_center[0]-15, face_center[1]-10), 5)
+        pygame.draw.circle(screen, RED, (face_center[0]+15, face_center[1]-10), 5)
+        # Boca triste
+        pygame.draw.arc(screen, RED, (face_center[0]-20, face_center[1]+5, 40, 30), 3.14, 6.28, 3)
+    
+    # Histórico de soluços
+    sob_count = input_text.lower().count('l') + input_text.count('13')
+    count_text = font_small.render(f"Total de soluços: {sob_count}", True, GRAY)
+    screen.blit(count_text, (20, HEIGHT - 50))
+    
+    pygame.display.flip()
+
+def check_and_play_sob(text):
+    global last_trigger_time, shake_intensity
+    
+    current_time = pygame.time.get_ticks()
+    
+    # Verificar se contém "13" ou "L/l"
+    has_trigger = "13" in text or "l" in text.lower()
+    
+    if has_trigger and (current_time - last_trigger_time) > cooldown:
+        # Tocar som de soluço
+        sob_sound.play()
+        last_trigger_time = current_time
+        shake_intensity = 10  # Iniciar tremor visual
+
+# Loop principal
+clock = pygame.time.Clock()
+running = True
+
+while running:
+    current_time = pygame.time.get_ticks()
+    
+    # Reduzir intensidade do tremor
+    if shake_intensity > 0:
+        shake_intensity = max(0, shake_intensity - 1)
+    
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+            
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                running = False
+            elif event.key == pygame.K_BACKSPACE:
+                input_text = input_text[:-1]
+            elif event.key == pygame.K_RETURN:
+                input_text = ""  # Limpar
+            elif event.key == pygame.K_SPACE:
+                input_text += " "
+            elif event.unicode.isprintable():
+                input_text += event.unicode
+                # Verificar imediatamente após adicionar caractere
+                check_and_play_sob(input_text)
+    
+    # Verificação contínua (para caso de colar texto ou outras entradas)
+    check_and_play_sob(input_text)
+    
+    draw_screen()
+    clock.tick(60)
+
+pygame.quit()
